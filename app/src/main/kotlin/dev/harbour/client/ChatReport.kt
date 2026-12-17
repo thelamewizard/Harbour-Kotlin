@@ -29,7 +29,7 @@ internal class ChatReport {
             -6 -> "Network error · connection failed"
             -8 -> "Network error · connection timed out"
             -11 -> "Network error · secure connection failed"
-            else -> "WebView network error"
+            else -> "Network error"
         }
         return listOf(
             if (channel) "Channel link selected" else "No channel link detected",

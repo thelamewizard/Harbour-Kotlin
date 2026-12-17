@@ -1,32 +1,59 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
+}
+
+// Optional release signing. keystore.properties is git-ignored and never committed:
+//   storeFile=/absolute/path/harbour.jks
+//   storePassword=…
+//   keyAlias=harbour
+//   keyPassword=…
+val signing = rootProject.file("keystore.properties").takeIf { it.isFile }?.let { file ->
+    Properties().apply { file.inputStream().use(::load) }
 }
 
 android {
     namespace = "dev.harbour.client"
     compileSdk = 36
     defaultConfig {
-        // Keep the working 0.3 installation, its data and its signing identity separate.
-        applicationId = "dev.harbour.client.preview"
+        // New identity for 1.0: installs beside the 0.3 and 0.4 test builds instead of clashing with their keys.
+        applicationId = "dev.harbour.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "1.0.0"
+    }
+    signingConfigs {
+        if (signing != null) create("release") {
+            storeFile = file(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
     }
     buildTypes {
         debug { isDebuggable = false }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
     }
-    // AGP's built-in Kotlin compiler uses this JVM target, even when Gradle runs on JDK 27.
+    // AGP's built-in Kotlin compiler uses this JVM target, even when Gradle runs on a newer JDK.
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+    }
 }
 
 androidComponents {
-    beforeVariants(selector().withBuildType("debug")) { variant ->
-        variant.dependenciesInfo.includeInApk = false
-    }
+    beforeVariants { variant -> variant.dependenciesInfo.includeInApk = false }
 }
 
 dependencies {

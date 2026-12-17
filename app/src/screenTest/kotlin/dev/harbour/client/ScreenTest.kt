@@ -47,6 +47,13 @@ class ScreenTest {
         }
         return null
     }
+    private fun described(view: View, text: String): View? {
+        if (view.contentDescription?.toString() == text && view.visibility == View.VISIBLE) return view
+        if (view is ViewGroup) for (i in 0 until view.childCount) {
+            described(view.getChildAt(i), text)?.let { return it }
+        }
+        return null
+    }
     private fun choose(which: Int) {
         val dlg = ShadowAlertDialog.getLatestAlertDialog()
         assertTrue(dlg.isShowing)
@@ -58,7 +65,7 @@ class ScreenTest {
         controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         activity = controller.get()
         root = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
-        checkNotNull(button(root, "Open discord.com")).performClick()
+        checkNotNull(button(root, "Sign in to Discord")).performClick()
         assertNotNull(activity.site)
         assertEquals(WebPolicy.HOME, activity.site!!.url)
         activity.route("https://discord.com/channels/123/456")
@@ -84,16 +91,16 @@ class ScreenTest {
         val original = frame.height
         assertTrue(frame.fit)
         // Robolectric stubs WebViewProvider.setFrame. Verify the exact measures
-        // passed to Chromium here, and exercise frame placement with a real View below.
+        // passed to the page view here, and exercise frame placement with a real View below.
         assertEquals(1024f, page.measuredWidth / page.resources.displayMetrics.density, 1f)
         resize(970)
         assertEquals(original - 970, frame.height)
         assertEquals(frame.height.toFloat(), page.measuredHeight * page.scaleY, 1f)
         assertEquals(frame.width.toFloat(), page.measuredWidth * page.scaleX, 1f)
-        checkNotNull(button(root, "1:1")).performClick()
+        checkNotNull(described(root, "Show at actual size")).performClick()
         resize(970)
         assertEquals(1f, page.scaleX, 0f)
-        checkNotNull(button(root, "Fit")).performClick()
+        checkNotNull(described(root, "Fit desktop to screen")).performClick()
         resize(0)
         assertEquals(original, frame.height)
         assertSame(page, activity.site)
@@ -133,7 +140,7 @@ class ScreenTest {
         assertFalse(activity.access.voice)
         assertTrue(activity.access.cameraGiven)
         assertFalse(activity.access.canNavigate)
-        checkNotNull(button(root, "End")).performClick()
+        checkNotNull(described(root, "End call")).performClick()
         choose(AlertDialog.BUTTON_POSITIVE)
         assertNull(activity.site)
         assertFalse(activity.access.inUse)
@@ -150,6 +157,8 @@ class ScreenTest {
         val controller = Robolectric.buildService(VoiceService::class.java).create()
         controller.get().onStartCommand(intent,0,1)
         assertEquals(setOf(voice), mic.passed)
+        // Others' camera tiles and streams need autoplay while in a call.
+        assertFalse(page.settings.mediaPlaybackRequiresUserGesture)
         val id = activity.access.voiceId
         assertTrue(id != 0L)
         val video = Ask(arrayOf(camera))
@@ -194,5 +203,51 @@ class ScreenTest {
         activity.access.request(page, extra)
         assertTrue(extra.blocked)
         assertFalse(activity.access.asking)
+    }
+
+    @Test fun autoplayBlockedOutsideCalls() {
+        assertTrue(activity.site!!.settings.mediaPlaybackRequiresUserGesture)
+        assertNull(described(root, "End call"))
+    }
+
+    @Test fun reopensStraightIntoDiscordAfterOnboarding() {
+        val next = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            assertNotNull(next.get().site)
+        } finally {
+            next.pause().stop().destroy()
+        }
+    }
+
+    @Test fun backKeepsTheSession() {
+        val page = activity.site!!
+        @Suppress("DEPRECATION")
+        activity.onBackPressed()
+        assertSame(page, activity.site)
+    }
+
+    @Test fun leavingVoiceInDiscordReleasesServiceButKeepsPage() {
+        val page = activity.site!!
+        val app = shadowOf(activity.application)
+        app.grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        val mic = Ask(arrayOf(voice))
+        activity.access.request(page, mic)
+        choose(AlertDialog.BUTTON_POSITIVE)
+        val service = Robolectric.buildService(VoiceService::class.java).create()
+        service.get().onStartCommand(checkNotNull(app.nextStartedService), 0, 1)
+        assertTrue(activity.access.voice)
+        activity.access.releaseVoice()
+        assertFalse(activity.access.voice)
+        assertSame(page, activity.site)
+        assertTrue(page.settings.mediaPlaybackRequiresUserGesture)
+        assertNull(described(root, "End call"))
+        service.destroy()
+        assertSame(page, activity.site)
+        // Rejoining needs Android's service again but no second in-app prompt.
+        val again = Ask(arrayOf(voice))
+        val before = ShadowAlertDialog.getLatestAlertDialog()
+        activity.access.request(page, again)
+        assertSame(before, ShadowAlertDialog.getLatestAlertDialog())
+        assertNotNull(app.nextStartedService)
     }
 }
