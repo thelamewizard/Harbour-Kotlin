@@ -12,8 +12,8 @@ import java.lang.ref.WeakReference
 /** Microphone only. No camera service or automatic restart. */
 class VoiceService : Service() {
     companion object {
-        const val START = "dev.harbour.client.preview.VOICE"
-        private const val STOP = "dev.harbour.client.preview.END"
+        const val START = "dev.harbour.client.VOICE"
+        private const val STOP = "dev.harbour.client.END"
         const val SESSION = "voiceSession"
         private const val CHANNEL = "voice"
         internal var owner = WeakReference<MainActivity>(null)
@@ -25,7 +25,7 @@ class VoiceService : Service() {
         val screen = owner.get()
         val session = intent?.getLongExtra(SESSION, 0L) ?: 0L
         if (screen == null || session == 0L || intent == null) {
-            stopSelf()
+            abandon(intent, session)
             return START_NOT_STICKY
         }
         if (intent.action == STOP) {
@@ -37,13 +37,10 @@ class VoiceService : Service() {
             return START_NOT_STICKY
         }
         if (intent.action != START || !screen.access.awaitingVoice(session)) {
-            if (active == 0L) stopSelf()
+            if (active == 0L) abandon(intent, session)
             return START_NOT_STICKY
         }
         try {
-            getSystemService(NotificationManager::class.java)!!.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Voice session", NotificationManager.IMPORTANCE_LOW)
-            )
             val immutable = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             val stop = PendingIntent.getService(
                 this, session.toInt(),
@@ -53,13 +50,14 @@ class VoiceService : Service() {
                 this, 1, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 immutable
             )
-            val notification = Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_voice).setContentTitle("Harbour Test voice session")
-                .setContentText("Microphone access enabled for discord.com")
+            val notification = Notification.Builder(this, CHANNEL).ensureChannel()
+                .setSmallIcon(R.drawable.ic_voice).setContentTitle("Voice call in progress")
+                .setContentText("Discord can use your microphone. Tap to return.")
                 .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-                .setCategory(Notification.CATEGORY_SERVICE)
+                .setCategory(Notification.CATEGORY_CALL).setColor(0xff84d2ff.toInt())
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .addAction(Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_voice), "End session", stop
+                    Icon.createWithResource(this, R.drawable.ic_voice), "End call", stop
                 ).build()).build()
             startForeground(72, notification)
             active = session
@@ -73,6 +71,31 @@ class VoiceService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * A START intent came from startForegroundService, so Android requires startForeground
+     * even when the request was already withdrawn. Satisfy it, then leave at once.
+     */
+    private fun abandon(intent: Intent?, session: Long) {
+        if (intent?.action == START) {
+            try {
+                startForeground(72, Notification.Builder(this, CHANNEL).ensureChannel()
+                    .setSmallIcon(R.drawable.ic_voice).setContentTitle("Voice call ended").build())
+            } catch (_: RuntimeException) { /* not allowed now; stopping anyway */ }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+        stopSelf()
+    }
+
+    private fun Notification.Builder.ensureChannel(): Notification.Builder {
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Voice calls", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Shown while Discord can use your microphone"
+                setShowBadge(false)
+            }
+        )
+        return this
     }
 
     override fun onDestroy() {

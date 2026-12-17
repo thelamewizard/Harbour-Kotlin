@@ -2,9 +2,24 @@
     <style name="HarbourTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#0B171E</item>
-        <item name="android:colorAccent">#84E3C5</item>
+        <item name="android:colorAccent">#84D2FF</item>
+        <item name="android:colorControlActivated">#84D2FF</item>
         <item name="android:navigationBarColor">#0B171E</item>
         <item name="android:statusBarColor">#0B171E</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:alertDialogTheme">@style/HarbourDialog</item>
+        <item name="android:popupMenuStyle">@style/HarbourPopup</item>
+    </style>
+
+    <style name="HarbourDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#84D2FF</item>
+        <item name="android:colorControlActivated">#84D2FF</item>
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:textColorPrimary">#EEF6F5</item>
+        <item name="android:textColorSecondary">#B6CBD2</item>
+    </style>
+
+    <style name="HarbourPopup" parent="@android:style/Widget.Material.PopupMenu">
+        <item name="android:popupBackground">@drawable/popup_bg</item>
     </style>
 </resources>

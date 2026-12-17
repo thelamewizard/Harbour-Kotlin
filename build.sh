@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ubuntu x86-64. --java27 opts into a private JDK and Android SDK for this build.
+# Linux or macOS. --java27 (Linux x86-64 only) opts into a private JDK and Android SDK for this build.
 set -euo pipefail
 cd "$(dirname "$0")"
 if (( $# > 1 )) || [[ -n "${1:-}" && "$1" != --java27 ]]; then
@@ -21,14 +21,20 @@ download_https() {
 
 verify_download() {
     [[ "$1" =~ ^[[:xdigit:]]{64}$ ]] || { echo 'Invalid SHA-256 value.' >&2; return 1; }
-    printf '%s  %s\n' "$1" "$2" | sha256sum --check -
+    if command -v sha256sum >/dev/null; then
+        printf '%s  %s\n' "$1" "$2" | sha256sum --check -
+    else
+        printf '%s  %s\n' "$1" "$2" | shasum -a 256 --check -
+    fi
 }
 
 sdk_ready() {
     [[ -s "$1/platforms/android-36/android.jar" && -x "$1/build-tools/36.0.0/aapt2" ]]
 }
 
-export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+default_sdk="$HOME/Android/Sdk"
+[[ "$(uname -s)" == Darwin ]] && default_sdk="$HOME/Library/Android/sdk"
+export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_sdk}}"
 if [[ "$mode" == --java27 ]]; then
     # shellcheck source=setup-java27.sh
     source ./setup-java27.sh
@@ -39,11 +45,15 @@ if [[ -n "${JAVA_HOME:-}" ]]; then
     export PATH="$JAVA_HOME/bin:$PATH"
 fi
 if ! command -v javac >/dev/null || ! command -v java >/dev/null; then
-    echo 'A full JDK is required. On Ubuntu x86-64 run bash build.sh --java27.' >&2
+    echo 'A full JDK 17+ is required. On Linux x86-64 you can run bash build.sh --java27.' >&2
     exit 2
 fi
 if [[ -z "${JAVA_HOME:-}" ]]; then
-    JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+    if [[ -x /usr/libexec/java_home ]]; then
+        JAVA_HOME="$(/usr/libexec/java_home)"
+    else
+        JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+    fi
     export JAVA_HOME
     export PATH="$JAVA_HOME/bin:$PATH"
 fi
@@ -65,7 +75,7 @@ if [[ ! -x "$cache/gradle-$version/bin/gradle" ]]; then
     download_https "https://services.gradle.org/distributions/gradle-$version-bin.zip" "$tmp/gradle.zip"
     verify_download "$sha" "$tmp/gradle.zip"
     unzip -q "$tmp/gradle.zip" -d "$tmp"
-    mv -T "$tmp/gradle-$version" "$cache/gradle-$version"
+    mv "$tmp/gradle-$version" "$cache/gradle-$version"
 fi
 "$cache/gradle-$version/bin/gradle" --no-daemon "-Dorg.gradle.java.home=$JAVA_HOME" :app:testDebugUnitTest :app:assembleDebug
 apk="$PWD/app/build/outputs/apk/debug/app-debug.apk"
@@ -75,3 +85,4 @@ if [[ -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
     "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
 fi
 printf '\nHarbour APK\n%s\n' "$apk"
+echo 'For a signed, minified release: add keystore.properties (see README) and run gradle :app:assembleRelease.'

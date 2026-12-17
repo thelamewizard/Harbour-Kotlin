@@ -10,6 +10,9 @@ internal object WebPolicy {
     private val chat = Regex("/channels/(?:$ID|@me)/$ID(?:/$ID)?/?")
     private val engine = Regex("""Chrome/([0-9]{2,3})\.""")
     private val history = Regex("/api/(?:v[0-9]{1,3}/)?channels/$ID/messages/?")
+    private val telemetry = Regex("/api/(?:v[0-9]{1,3}/)?(?:science|track|metrics(?:/v2)?)/?")
+    private val inviteCode = Regex("/(?:invite/)?([A-Za-z0-9-]{2,32})/?")
+    private val mediaHosts = setOf("cdn.discordapp.com", "media.discordapp.net")
 
     private fun site(url: String?): URI? {
         if (url == null || url.length > 16384 || '\\' in url) return null
@@ -21,6 +24,42 @@ internal object WebPolicy {
     }
 
     fun discord(url: String?) = site(url) != null
+
+    private fun web(url: String?): URI? {
+        if (url == null || url.length > 4096 || '\\' in url) return null
+        val parsed = try { URI.create(url.trim()) } catch (_: IllegalArgumentException) { return null }
+        return parsed.takeIf {
+            !it.isOpaque && it.rawUserInfo == null && !it.host.isNullOrEmpty() &&
+                (it.scheme.equals("https", true) || it.scheme.equals("http", true))
+        }
+    }
+
+    /** discord.gg/<code> stays inside Harbour as discord.com/invite/<code>. */
+    fun invite(url: String?): String? {
+        val u = web(url) ?: return null
+        if (!u.scheme.equals("https", true) || u.port != -1) return null
+        if (!u.host.equals("discord.gg", true) && !u.host.equals("www.discord.gg", true)) return null
+        val code = inviteCode.matchEntire(u.rawPath ?: return null)?.groupValues?.get(1) ?: return null
+        return "https://discord.com/invite/$code"
+    }
+
+    /** A web link the user may open in their own browser: http(s), a real host, not discord.com itself. */
+    fun external(url: String?): String? {
+        val u = web(url) ?: return null
+        if (u.host.equals("discord.com", true)) return null
+        return u.toASCIIString()
+    }
+
+    /** Analytics and crash uploads Discord's web client sends in the background. Safe to answer with 204. */
+    fun isTelemetry(scheme: String?, authority: String?, path: String?): Boolean =
+        scheme == "https" && authority.equals("discord.com", true) && path != null &&
+            (telemetry.matches(path) || path.startsWith("/error-reporting-proxy/"))
+
+    /** Attachments and media are the only downloads Harbour hands to Android. */
+    fun downloadable(url: String?): Boolean {
+        val u = web(url) ?: return false
+        return u.scheme.equals("https", true) && u.port == -1 && u.host.lowercase() in mediaHosts
+    }
 
     fun trustedCapture(origin: String?, page: String?, visible: Boolean): Boolean {
         if (!visible || !discord(page)) return false
@@ -46,7 +85,7 @@ internal object WebPolicy {
         if (!desktop) return normal
         val major = engine.find(normal)?.groupValues?.get(1) ?: return normal
         return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
-            "Chrome/$major.0.0.0 Safari/537.36 Harbour/0.4"
+            "Chrome/$major.0.0.0 Safari/537.36"
     }
 
     fun shouldPause(visible: Boolean, voice: Boolean, requesting: Boolean) =
@@ -54,6 +93,9 @@ internal object WebPolicy {
 
     fun canNavigate(voice: Boolean, pending: Boolean, awaitingAndroid: Boolean) =
         !voice && !pending && !awaitingAndroid
+
+    /** Autoplay is needed to show other people's camera and streams, and wasteful otherwise. */
+    fun allowAutoplay(inCall: Boolean) = inCall
 
     fun shouldFit(preferFit: Boolean, desktop: Boolean, inChannels: Boolean) =
         preferFit && desktop && inChannels
