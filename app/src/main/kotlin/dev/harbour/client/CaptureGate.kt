@@ -25,6 +25,7 @@ internal class CaptureGate(private val host: MainActivity) {
     private var dialog: AlertDialog? = null
     private var waitingAndroid = false
     private var starting = 0L
+    private var voiceConsented = false
     var voiceId = 0L
         private set
     var cameraGiven = false
@@ -46,6 +47,13 @@ internal class CaptureGate(private val host: MainActivity) {
         val type = Capture.parse(request.resources.toList(), RESOURCE_AUDIO_CAPTURE, RESOURCE_VIDEO_CAPTURE)
             ?: return deny(request)
         val a = Ask(page, request, type)
+        // Mid-call microphone re-requests (e.g. a headset connects) may arrive with the screen off.
+        if (type == Capture.VOICE && voice && has(RECORD_AUDIO) && page === host.site &&
+            WebPolicy.trustedCapture(request.origin.toString(), page.url, true)
+        ) {
+            try { request.grant(arrayOf(RESOURCE_AUDIO_CAPTURE)) } catch (_: IllegalStateException) { /* cancelled */ }
+            return
+        }
         if (!valid(a)) return deny(request)
         // Discord may send separate audio and video requests while a system dialog is up.
         if (pending != null || waitingAndroid) {
@@ -62,14 +70,25 @@ internal class CaptureGate(private val host: MainActivity) {
             grant(a)
             return
         }
+        // Already allowed once in this session: rejoining voice needs no second prompt.
+        if (a.capture == Capture.VOICE && voiceConsented && has(RECORD_AUDIO)) return askAndroid(a)
         val text = buildString {
-            append("discord.com is asking for access on this page.")
-            if (a.capture.video) append("\n\nVideo can be shared with other people. Enable it only when you intend to use the camera. Turn video off in Discord before leaving the app.")
-            if (a.capture.mic) append("\n\nAudio can continue with the screen locked. The optional notification lets you end the session.")
-            append("\n\nUse End in Harbour to close the page and release access.")
+            append("Discord wants to use ")
+            append(when (a.capture) {
+                Capture.VOICE -> "your microphone for voice."
+                Capture.CAMERA -> "your camera for video."
+                Capture.BOTH -> "your microphone and camera."
+            })
+            if (a.capture.video) append("\n\nPeople in the call will see your camera. Video uses much more battery than voice. Turn it off in Discord when you're done.")
+            if (a.capture.mic) append("\n\nVoice keeps working with the screen off. A notification lets you end the call at any time.")
         }
         dialog = AlertDialog.Builder(host).setTitle(a.capture.title).setMessage(text)
-            .setPositiveButton("Allow") { _, _ -> if (pending === a) askAndroid(a) }
+            .setPositiveButton("Allow") { _, _ ->
+                if (pending === a) {
+                    if (a.capture.mic) voiceConsented = true
+                    askAndroid(a)
+                }
+            }
             .setNegativeButton("Deny") { _, _ -> if (pending === a) finish(true) }
             .setOnCancelListener { if (pending === a) finish(true) }.show()
     }
@@ -100,8 +119,12 @@ internal class CaptureGate(private val host: MainActivity) {
         if (a == null) {
             advance()
         } else if (!anyResults || !valid(a) || !a.capture.allowed(has(RECORD_AUDIO), has(CAMERA))) {
+            val micMissing = a.capture.mic && !has(RECORD_AUDIO)
             finish(true)
-            host.toast("Access was not granted. For audio only, join without video.")
+            host.toast(
+                if (micMissing) "Microphone not allowed. Enable it in Android Settings → Apps → Harbour → Permissions."
+                else "Camera not allowed. You can still join voice with the camera off."
+            )
         } else approve(a)
     }
 
@@ -153,7 +176,7 @@ internal class CaptureGate(private val host: MainActivity) {
             starting -> finish(true)
             else -> return
         }
-        host.toast("Android could not start a microphone session.")
+        host.toast("Android couldn't start the voice session. Try joining again.")
     }
 
     fun cancelled(request: PermissionRequest) {
@@ -185,6 +208,20 @@ internal class CaptureGate(private val host: MainActivity) {
         queued = null
         if (old != null) deny(old.request)
         if (!waitingAndroid && pending != null) finish(true)
+    }
+
+    /** The call ended inside Discord: stop the microphone service but keep the page. */
+    fun releaseVoice() {
+        if (!voice) return
+        voiceId = 0L // clear first, so the service's onDestroy doesn't close the page
+        host.stopService(Intent(host, VoiceService::class.java))
+        host.refreshState()
+    }
+
+    fun releaseCamera() {
+        if (!cameraGiven) return
+        cameraGiven = false
+        host.refreshState()
     }
 
     fun shutdown(rendererGone: Boolean) {

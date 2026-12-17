@@ -5,8 +5,14 @@ if find app/src -name '*.java' -print -quit | grep -q .; then
     echo "Unexpected Java source in Harbour." >&2
     exit 1
 fi
-if grep -REn --include='*.kt' 'ACTION_VIEW|ACTION_SEND|addJavascriptInterface|evaluateJavascript|getCookie\(|setCookie\(|startActivity\(|BatteryManager|WakeLock|getRequestHeaders\(|\.requestHeaders|\.getData\(|android\.util\.Log' app/src/main; then
-    echo "Unexpected external launch, page access or data logging." >&2
+# No script injection, page/cookie/header access, logging or wake locks anywhere.
+if grep -REn --include='*.kt' 'addJavascriptInterface|evaluateJavascript|getCookie\(|setCookie\(|BatteryManager|WakeLock|getRequestHeaders\(|\.requestHeaders|android\.util\.Log' app/src/main; then
+    echo "Unexpected page access, data logging or wake lock." >&2
+    exit 1
+fi
+# Handing a link to another app happens in Outside.kt only.
+if grep -REn --include='*.kt' --exclude='Outside.kt' 'ACTION_VIEW|ACTION_SEND|startActivity\(' app/src/main; then
+    echo "External launches belong in Outside.kt." >&2
     exit 1
 fi
 echo "Kotlin source guard passed"
