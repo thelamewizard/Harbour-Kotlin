@@ -139,6 +139,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         visible = true
+        preRaster()
         network.start()
         connectivity(network.online())
         restoreUrl?.let { url ->
@@ -150,6 +151,7 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         visible = false
+        preRaster()
         site?.arm(false)
         access.background()
         refreshState()
@@ -428,10 +430,13 @@ class MainActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setOnClickListener { if (online) retryNow() }
         }
-        body.addView(banner, -1, -2)
-
+        // The banner floats over the page: showing or hiding it must never resize
+        // the page, which would make Discord lay out again and visibly jump.
+        val stage = FrameLayout(this)
+        body.addView(stage, LinearLayout.LayoutParams(-1, 0, 1f))
         frame = PageFrame(this)
-        body.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+        stage.addView(frame, -1, -1)
+        stage.addView(banner, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         val page = SiteView(this)
         site = page
         page.changed = ::updateBar
@@ -465,8 +470,10 @@ class MainActivity : Activity() {
         pausePending = false
         page.resumeTimers()
         frame.addView(page, -1, -1)
-        updateBar()
-        page.loadUrl(if (WebPolicy.discord(target)) target else WebPolicy.HOME)
+        val start = if (WebPolicy.discord(target)) target else WebPolicy.HOME
+        // Size the page for its destination before the first paint, not after it.
+        route(start)
+        page.loadUrl(start)
     }
 
     internal fun route(url: String?) {
@@ -477,8 +484,16 @@ class MainActivity : Activity() {
 
     internal fun progress(view: WebView, value: Int) {
         if (view !== site) return
+        progressBar.removeCallbacks(hideProgress)
         progressBar.progress = value
-        progressBar.visibility = if (value in 1..99) View.VISIBLE else View.INVISIBLE
+        // Discord chains several short loads at start-up: hide only once things settle,
+        // so the bar does not blink on and off between them.
+        if (value in 1..99) progressBar.visibility = View.VISIBLE
+        else progressBar.postDelayed(hideProgress, 400)
+    }
+
+    private val hideProgress = Runnable {
+        if (progressBar.progress !in 1..99) progressBar.visibility = View.INVISIBLE
     }
 
     internal fun loadStarted() {
@@ -519,6 +534,18 @@ class MainActivity : Activity() {
         applyFit()
     }
 
+    /**
+     * The fitted page is scaled down, so the screen area the renderer is told about
+     * covers only its top-left part and the rest stayed black while scrolling.
+     * Pre-raster makes it draw the page's whole area: only while fitted and on screen,
+     * so a call in the background never pays for drawing.
+     */
+    private fun preRaster() {
+        val page = site ?: return
+        val want = frame.fit && visible
+        if (page.settings.offscreenPreRaster != want) page.settings.offscreenPreRaster = want
+    }
+
     private fun applyFit() {
         val page = site ?: return
         val fit = WebPolicy.shouldFit(prefs.fit, sessionDesktop, inWorkspace)
@@ -529,6 +556,7 @@ class MainActivity : Activity() {
             page.settings.loadWithOverviewMode = !fit
             frame.fit = fit
         }
+        preRaster()
         updateBar()
     }
 
